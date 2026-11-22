@@ -53,7 +53,7 @@ ESCALATION_REASONS = {
     "brief-input": "The project brief needs the operator. A recovery agent may not change it.",
     "runtime-version": "A saved record needs a newer runtime or a repair. A recovery agent cannot install a runtime.",
     "operator-context": "This blocker needs the operator. A recovery agent may not change the work of other writers or the root context.",
-    "provider-refusal": "Claude refused the request. Inspect the provider detail; automatic recovery cannot clear this refusal.",
+    "provider-refusal": "The provider refused the request. Inspect the provider detail. Automatic recovery cannot clear this refusal.",
     "unsafe-provider": "A prior provider may still be active; recovery cannot safely start another agent.",
     "provider-unavailable": "The provider still has a server failure after the automatic retries. Recovery cannot retry a provider.",
     "stage-boundary": "The next stage needs operator action first. A recovery agent may not change main or its remote.",
@@ -699,11 +699,12 @@ class Cycle(PairedReview, FinalReview):
 
     def deferred_fix_source(self, raw):
         """The original fix report and its fix assignments that returned deferred against the open repair gate."""
-        from focus_repair_evidence import deferred_fixes
+        from focus_repair_evidence import deferred_fixes, without_waiting_checks
         try:
             original = report_object(raw)
-            tasks = ((self.state.get("pair_review") or {}).get("repair") or {}).get("tasks") or []
-            return original, deferred_fixes(tasks, original)
+            gate = (self.state.get("pair_review") or {}).get("repair") or {}
+            # The fix step ignores rows of waiting checks, so the list of deferred fixes ignores them too.
+            return original, deferred_fixes(gate.get("tasks") or [], without_waiting_checks(gate, original) if gate else original)
         except (ValueError, KeyError, TypeError, AttributeError):
             return None, []
 
@@ -1477,7 +1478,7 @@ class Cycle(PairedReview, FinalReview):
         else:
             state["blocker"] = {"code": error.code, "message": str(error), "signature": signature,
                                 "phase": state["phase"], "status": "healing", "at": time.time()}
-            reason = ("provider-refusal" if error.code == "claude-refusal" else
+            reason = ("provider-refusal" if error.code in ("claude-refusal", "codex-refusal") else
                       "brief-input" if error.code in BRIEF_BLOCKERS else
                       "runtime-version" if error.code in RUNTIME_VERSION_BLOCKERS else
                       "operator-context" if error.code in OPERATOR_CONTEXT_BLOCKERS else

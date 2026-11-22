@@ -11,7 +11,7 @@ from cycle_prompts import PAIR_CONTRACT, PROFILES
 from focus_pair_protocol import validate_decisions
 from focus_pair_profile import significant
 from focus_pair_view import artifact, materialize, read_record
-from focus_repair_evidence import RepairEvidence, deferred_checks, deferred_fixes
+from focus_repair_evidence import RepairEvidence, deferred_checks, deferred_fixes, without_waiting_checks
 
 
 # A test invocation makes no patch. It reports only the risks that its checks expose.
@@ -307,6 +307,9 @@ class RepairReview(RepairEvidence):
     def accept_repair_result(self, pair, report, before, after, testing, invocation, evidence_approval=None):
         gate = pair["repair"]
         tasks = gate["accepted"] if testing else gate["tasks"]
+        original = report
+        if not testing:
+            report = without_waiting_checks(gate, report)  # Rows of checks for the test step claim nothing here.
         resolutions = {r["source_id"]: r for r in report["resolutions"]}
         if set(resolutions) != {t["source_id"] for t in tasks}:
             raise Blocked("repair-closure", "Executor must account for every assigned finding.")
@@ -353,7 +356,7 @@ class RepairReview(RepairEvidence):
             self.queue_repair_evidence(pair, report, before, after, invocation)
             return
         record = artifact(self.store, f"pair-reviews/{self.state['iteration']}/{pair['id']}/repair/execution-{len(gate['executions'])}.json",
-                          {"report": report, "before": digest(encode(before)), "after": digest(encode(after)),
+                          {"report": original, "before": digest(encode(before)), "after": digest(encode(after)),
                            "operation": "test" if testing else "fix", "at": time.time(), "invocation": invocation,
                            "evidence_approval": evidence_approval, "accepted_resolutions": list(resolutions.values())})
         gate["executions"].append(record)

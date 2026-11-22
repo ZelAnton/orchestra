@@ -3366,7 +3366,8 @@ class CycleTests(unittest.TestCase):
     def test_codex_server_overload_is_a_transient_error(self):
         cases = {"serverOverloaded": "codex-transient", "internalServerError": "codex-transient",
                  "http503": "codex-transient", "http529": "codex-transient", "http400": "codex-failed",
-                 "badRequest": "codex-failed", "usageLimitExceeded": "codex-failed", "contextWindowExceeded": "codex-failed"}
+                 "badRequest": "codex-failed", "usageLimitExceeded": "codex-failed", "contextWindowExceeded": "codex-failed",
+                 "cyberPolicy": "codex-refusal"}
         for kind, expected in cases.items():
             for work in (False, True):
                 with self.subTest(kind=kind, work=work):
@@ -3383,6 +3384,9 @@ class CycleTests(unittest.TestCase):
                         self.assertEqual(caught.exception.no_work, not work)
                         self.assertIn("Codex server error", str(caught.exception))
                         self.assertIn("different model. No review credit earned.", str(caught.exception))
+                    if expected == "codex-refusal":
+                        self.assertIn("OpenAI refused the request (cyberPolicy).", str(caught.exception))
+                        self.assertIn("Thread ID: ", str(caught.exception))
         # A read-only reviewer answers inspection tool calls inside the RPC layer; they are work too.
         transport = Transport(self.root, self.state, self.store.save, lambda: None)
         transport.commands["codex"] = [sys.executable, str(Path(__file__).resolve()), "fixture", "codex",
@@ -3490,6 +3494,16 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(blocker["interrupted"]["role"], "pair_group")
         self.assertEqual(self.cycle.run(), 3)
         self.assertEqual(self.transport.calls, [])
+
+    def test_a_codex_refusal_of_a_pair_participant_stops_for_the_operator_without_a_healer(self):
+        self.state.update(phase="pair_a", pending={"id": "group", "role": "pair_group", "before": self.repo.snapshot()})
+        self.cycle.handle_block(Blocked("codex-refusal", "OpenAI refused the request (cyberPolicy)."))
+        blocker = self.state["blocker"]
+        self.assertEqual((blocker["status"], blocker["escalation_reason"]), ("blocked", "provider-refusal"))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(self.cycle.run(), 3)
+        self.assertIn("The provider refused the request.", out.getvalue())
+        self.assertEqual(self.transport.calls, [])  # No recovery agent starts.
 
     def test_an_unavailable_provider_outranks_unverified_recovery_and_a_repeated_blocker(self):
         error = Blocked("claude-transient", "Claude server error (server_error): mid-response. No review credit earned.")

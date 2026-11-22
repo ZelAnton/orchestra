@@ -35,6 +35,38 @@ def deferred_fixes(tasks, report):
     return [task["source_id"] for task in wrong]
 
 
+def waiting_checks(gate, report):
+    """The extra rows of a fix report that only defer an accepted check of the test step.
+
+    A fix invocation cannot run checks, so such a row claims nothing. The fix step ignores these rows,
+    and the test step resolves the checks. Any other extra row returns [], so the closure check refuses it.
+    """
+    if report["repair"]["tests"]["status"] != "deferred":
+        return []
+    tasks = {task["source_id"] for task in gate["tasks"]}
+    accepted = {task["source_id"]: task for task in gate["accepted"]}
+    extra = [row for row in report["resolutions"] if row["source_id"] not in tasks]
+    if any(row["source_id"] not in accepted or accepted[row["source_id"]]["action"] != "verify"
+           or row["outcome"] != "deferred" for row in extra):
+        return []
+    return [row["source_id"] for row in extra]
+
+
+def without_waiting_checks(gate, report):
+    """The fix report without the rows that waiting_checks names."""
+    waiting = waiting_checks(gate, report)
+    return dict(report, resolutions=[row for row in report["resolutions"] if row["source_id"] not in waiting])
+
+
+def fix_closure(tasks, report):
+    """Whether a done fix report closes each task with an outcome that the fix step allows."""
+    outcomes = {row["source_id"]: row["outcome"] for row in report["resolutions"]}
+    return (report["status"] == "done" and report["repair"]["tests"]["status"] == "deferred"
+            and set(outcomes) == {task["source_id"] for task in tasks}
+            and all(outcomes[task["source_id"]] in (("disputed", "deferred") if task["action"] == "verify" else ("fixed", "disputed"))
+                    for task in tasks))
+
+
 def deferred_checks(tasks, report):
     """The assignments that a passed B/final test report left deferred, if no other outcome breaks the gate.
 
@@ -119,7 +151,9 @@ class RepairEvidence:
                 # the report-only correction. Another valid report is not replayed, and the retry runs the executor.
                 # The corrected report of another correction can also replay, because a deferred-fix correction can follow it.
                 # A correction that invoke() rejected does not replay, so its retry runs the executor again.
-                if not deferred_fixes(gate["tasks"], report):
+                # A report whose only closure problem is rows of waiting checks also replays. The step ignores these rows.
+                filtered = without_waiting_checks(gate, report)
+                if not deferred_fixes(gate["tasks"], filtered) and not (waiting_checks(gate, report) and fix_closure(gate["tasks"], filtered)):
                     return None
                 if reason:
                     try:

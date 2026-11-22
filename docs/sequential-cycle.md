@@ -1384,6 +1384,10 @@ The gate then stops as before, a retry stops again, and only an operator correct
 It resumes the stage at the code step, or at Pair A in a review run, and all reviews run again.
 A retry after a stop by an older runtime replays the saved test result and starts the correction, so the checks do not run again.
 
+A fix report can also list an accepted check of the test step with the outcome deferred. The fix step cannot run checks, so such a row claims nothing.
+The fix step ignores these rows, and the test step resolves the checks. Any other extra row still stops the gate as `repair-closure`.
+A retry adopts a saved fix report whose only closure problem is such rows, so the executor does not run again.
+
 An assignment with the label "Later work:" in its check field makes the outer pair repeat after its gate, also in a cleanup batch.
 So labelled later work stops a gate only when a final-gate row is in it.
 The fix executor names the skipped part in its resolution after the same label.
@@ -1993,6 +1997,11 @@ They receive the normal Astra/xhigh recovery attempt.
 These errors do not replace the native session or earn review credit.
 An answer from another model still fails as `model-rerouted`.
 The CLI can add `[1m]` to the name of a model with a 1M context. The check accepts this name for the pinned model.
+
+A Codex turn that fails with `codexErrorInfo=cyberPolicy` stops the cycle as `codex-refusal`. This is a safeguard refusal of OpenAI.
+The blocker gets `escalation_reason=provider-refusal`, and no recovery agent starts, because a recovery agent cannot clear the refusal.
+The message gives the thread and turn IDs for a report to OpenAI. A retry sends the same request again.
+The runtime does not change the model or the instructions. Another model for the role needs an operator decision.
 
 A Claude response with `stop_reason=refusal` stops the cycle as `claude-refusal`.
 The transport first checks the session and the response source.

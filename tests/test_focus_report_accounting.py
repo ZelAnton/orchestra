@@ -1088,6 +1088,91 @@ class DeferredFixTests(unittest.TestCase):
         self.assertIn('In a fix assignment, do not tell the executor to wait for check results or to return deferred.', REPAIR_ASSIGNMENT_CONTRACT)
 
 
+class WaitingCheckTests(unittest.TestCase):
+    """A B/final fix report also lists accepted checks of the test step as deferred, as a live executor did."""
+    for _name in ('setUp', 'tearDown', 'edit', 'start', 'until', 'assign', 'writer', 'set_writer', 'step'):
+        locals()[_name] = getattr(repair_tests.RepairTests, _name)
+
+    def fix_with_check_rows(self, outcome='deferred'):
+        pair = self.assign('pair_b', 'low', False)
+        gate = pair['repair']
+        check = dict(finding('check'), source_id='check', kind='verification')
+        gate['issues'].append(check)
+        gate['accepted'].append(pairs.decision(check, action='verify'))  # A check that waits for the test step.
+        execute = self.set_writer()
+        self.runs = []
+        def writer(c, h):
+            value = execute(c, h)
+            self.runs.append(c['operation'])
+            if c['operation'] == 'fix':
+                value['resolutions'].append({'source_id': 'check', 'outcome': outcome,
+                                             'resolution': 'The test step runs this check.', 'evidence': ['Assignment text']})
+            return value
+        self.transport.handlers['repair_execute'] = writer
+        return gate
+
+    def test_the_fix_step_ignores_a_deferred_row_of_a_waiting_check(self):
+        gate = self.fix_with_check_rows()
+        self.step()
+        self.assertIsNone(self.state['blocker'])
+        self.assertEqual(gate['step'], 'review')
+        self.assertNotIn('check', gate['resolutions'])  # The test step resolves the check.
+
+    def test_a_retry_adopts_a_report_that_an_older_runtime_refused_for_these_rows(self):
+        gate = self.fix_with_check_rows()
+        with patch('focus_pair_repair.without_waiting_checks', lambda gate, report: report):  # The runtime that stopped.
+            with self.assertRaisesRegex(Blocked, 'account for every assigned finding') as caught:
+                self.step()
+        self.cycle.handle_block(caught.exception)
+        self.state.update(blocker=None, pending=None, status='ready')  # cc-focus --retry
+        self.assertEqual(fixtures.run_one_pass(self.cycle), 0)
+        self.assertEqual((self.state['phase'], self.state['pair_review']['repair']['step']), ('pair_b', 'review'))
+        self.assertEqual(self.runs, ['fix'])  # The saved report is adopted, and the executor does not run again.
+
+    def test_a_report_with_another_closure_problem_is_not_adopted(self):
+        missing = lambda rows: [row for row in rows if row['source_id'] == 'check']
+        claimed = lambda rows: [dict(row, outcome='verified') if row['source_id'] == 'assigned' else row for row in rows]
+        for name, change, error in (('missing task', missing, 'account for every assigned finding'),
+                                    ('fix claimed as verified', claimed, 'contradicts the fix/verification assignment')):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.fix_with_check_rows()
+                execute = self.transport.handlers['repair_execute']
+                def writer(c, h, execute=execute, change=change):
+                    value = execute(c, h)
+                    value['resolutions'] = change(value['resolutions'])
+                    return value
+                self.transport.handlers['repair_execute'] = writer
+                with self.assertRaisesRegex(Blocked, error) as caught:
+                    self.step()
+                self.cycle.handle_block(caught.exception)
+                self.state.update(blocker=None, pending=None, status='ready')
+                self.assertIsNone(self.cycle.saved_repair_fix(self.state['pair_review']))  # A retry runs the executor again.
+
+    def test_a_deferred_fix_with_these_rows_gets_its_correction(self):
+        gate = self.fix_with_check_rows()
+        execute = self.transport.handlers['repair_execute']
+        def writer(c, h):
+            value = execute(c, h)
+            for row in value['resolutions']:
+                if row['source_id'] == 'assigned':
+                    row.update(outcome='deferred', resolution='Static part done. The check results come from the test step.')
+            return value
+        self.transport.handlers['repair_execute'] = writer
+        accounting_tests.ExecutorAccountingTests.correction_transport(self, lambda value: dict(value, resolutions=[
+            dict(row, outcome='disputed') if row['source_id'] == 'assigned' else row for row in value['resolutions']]))
+        self.step()
+        self.assertIsNone(self.state['blocker'])
+        self.assertEqual([c[2]['report_repair']['reason'] for c in self.corrections], ['deferred-fix'])
+        self.assertEqual((gate['step'], gate['resolutions']['assigned']['outcome']), ('review', 'disputed'))
+
+    def test_a_row_that_claims_a_waiting_check_still_stops(self):
+        self.fix_with_check_rows('verified')
+        with self.assertRaisesRegex(Blocked, 'account for every assigned finding'):
+            self.step()
+
+
 class DeferredTestTests(unittest.TestCase):
     """A passed B/final test report leaves an assignment deferred for later work, as an assignment can ask."""
     for _name in ('setUp', 'tearDown', 'edit', 'start', 'until', 'assign', 'writer', 'set_writer', 'step'):

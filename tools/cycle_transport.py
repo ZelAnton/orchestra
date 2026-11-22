@@ -1428,6 +1428,9 @@ class Transport:
                             # Like a Claude server error: bounded retries of the same invocation and thread.
                             raise ProviderTransient(reason, str(error.get("message") or reason),
                                                     no_work=not work_started, provider="codex")
+                        refusal = codex_refusal(error, data)
+                        if refusal:
+                            raise refusal
                         raise Blocked("codex-failed", str(error or data["turn"]["status"])[-4000:])
                     completed = data["turn"]
                     if self.interaction:
@@ -1440,6 +1443,25 @@ class Transport:
                     return final_text(completed)
         finally:
             process.close()
+
+
+# Codex app-server error kinds (codexErrorInfo) for a safeguard refusal. A recovery agent cannot clear it.
+CODEX_REFUSALS = ("cyberPolicy",)
+
+
+def codex_refusal(error, data):
+    """Describe a Codex safeguard refusal for the operator, or return None."""
+    info = error.get("codexErrorInfo") if isinstance(error, dict) else None
+    if not (isinstance(info, str) and info in CODEX_REFUSALS):
+        return None
+    message = error.get("message")
+    message = message[:2000] if isinstance(message, str) else ""
+    return Blocked("codex-refusal", f"OpenAI refused the request ({info}). {message}\n"
+                   f"Thread ID: {str(data.get('threadId'))[:200]}\nTurn ID: {str(data['turn'].get('id'))[:200]}\n"
+                   "A retry sends the same request again. If the flag seems wrong, report it to OpenAI with these "
+                   "identifiers. Another model for this role needs an operator decision. "
+                   "The runtime does not change the model or the instructions. "
+                   "Existing work is preserved. This invocation is incomplete, and it gets no review credit.")
 
 
 # Codex app-server error kinds (codexErrorInfo) for a server failure that a later retry can fix.

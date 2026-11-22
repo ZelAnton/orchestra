@@ -690,6 +690,9 @@ It preserves partial work and starts no healer or other model.
 Before this blocker, `Transport.restart_refused` can start one new conversation, as described below.
 The operator guidance distinguishes request inspection from optional support contact for a suspected false positive.
 
+`cycle_transport.codex_refusal` turns a Codex turn error with `codexErrorInfo` in `CODEX_REFUSALS` (`cyberPolicy`) into `codex-refusal`.
+`Cycle.handle_block` gives it `escalation_reason=provider-refusal`, so no healer starts. Codex gets no automatic new conversation. The message has the thread and turn IDs.
+
 `focus_diagnostics.ClaudeTrace` also joins streamed refusals with their message and request identifiers.
 The transport stops on a matching streamed refusal before accepting a later native continuation.
 Each Claude invocation saves bounded metadata in `claude-diagnostics.json`.
@@ -800,6 +803,9 @@ A corrected report sets the gate to pair mode. `deferred_fixes` needs status don
 `heal()` reads it before the healer starts. A healer that changes no files then keeps the reviews, and the step adopts the run.
 Before this rule, a retry after a rejected writer report reset the reviews before the adoption, and the stage started Pair A again.
 `cycle_prompts.REPAIR_ASSIGNMENT_CONTRACT` tells discussion roles and the arbiter that a B/final fix assignment must not wait for check results.
+
+`waiting_checks` names extra fix-report rows that defer an accepted verify row of the test step. `accept_repair_result` ignores them through `without_waiting_checks`.
+`saved_repair_fix` adopts a saved fix report whose only closure problem is such rows. The execution record keeps the original report.
 
 `deferred_checks` names the assignments that a passed test report left deferred. `carries_later_work` allows a `deferred-test` correction
 only when the outer pair repeats and no accepted row is a final-gate row. The correction closes them as verified.
