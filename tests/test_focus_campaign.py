@@ -240,6 +240,17 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.state["status"], "complete")
         return (self.store.directory / "report.md").read_text()
 
+    def test_the_report_names_the_stage_tail_of_a_target(self):
+        self.start()
+        self.state["final_rounds"] = 2  # The final pair has used its rounds.
+        self.cycle.wait_ci = lambda: self.state.update(display_ci={"sha": self.state["published"]["sha"], "status": "ready"})
+        self.assertEqual(self.cycle.run(), 3)
+        self.assertEqual(self.state["blocker"]["escalation_reason"], "review-limit")
+        self.state.update(blocker=None, pending=None, status="ready")  # cc-focus --retry publishes with the tail.
+        text = self.complete()
+        self.assertIn("The review limits ended some targets with open rows.", text)
+        self.assertIn("The review limits ended this target with 0 open rows. Stage tail: ", text)
+
     def test_report_lists_each_finding_with_its_decision_and_executor_result(self):
         self.start()
         first = [True]

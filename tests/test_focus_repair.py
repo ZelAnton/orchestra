@@ -113,6 +113,7 @@ class RepairTests(unittest.TestCase):
             self.assertIn(role, PAIR_READONLY)
         self.assertEqual(PROFILES["repair_execute"], ("claude", "opus", "xhigh"))
 
+    @patch('focus_pair_repair.REPAIR_REVIEW_LIMIT', 99)  # This test checks the clean streak, not the pass limit.
     def test_new_inner_finding_resets_streak_and_never_repeats_outer_early(self):
         pair = self.assign("pair_b", "low", False)
         self.set_writer()
@@ -132,6 +133,53 @@ class RepairTests(unittest.TestCase):
         self.assertNotEqual(gate["reviews"][0]["candidate"], gate["reviews"][-1]["candidate"])
         self.assertEqual([r for r, c in self.transport.calls].count("repair_execute"), 3)
         self.assertNotIn("pair_astra", [r for r, c in self.transport.calls])
+
+    def test_the_last_allowed_inner_pass_tests_the_candidate_and_carries_its_open_rows(self):
+        pair = self.assign("pair_b", "low", False)
+        self.set_writer()
+        passes = [0]
+        def review(c, h):
+            passes[0] += 1
+            return report(findings=[dict(finding(f"missed{passes[0]}"), severity="low")])
+        self.transport.handlers["repair_self"] = review
+        def fix_all(c, h):
+            a = c["assignment"]
+            return report(assessments=[] if a.get("proposal_hash") else [decision(r, blocking=False) for r in a["registry"]],
+                          new_findings=[], consensus=a.get("proposal_hash"), impact="minor")
+        self.transport.handlers["repair_self_discuss"] = fix_all
+        self.until(lambda: self.state["pair_review"] is None)
+        gate = pair["repair"]
+        self.assertEqual(len(gate["reviews"]), 3)  # Every pass found a defect, and the third pass was the last.
+        self.assertEqual([c["operation"] for r, c in self.transport.calls if r == "repair_execute"], ["fix"] * 3 + ["test"])
+        self.assertEqual(self.state["phase"], "pair_b")  # The outer pair repeats and decides the open row again.
+        carried = {r["source_id"]: r for r in self.state["pair_carry"]}
+        opened = [r for r in carried.values() if r["title"] == finding()["title"] and "resolution" not in r]
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(read_record(self.store, pair["repair_seal"])["limited"])
+
+    def test_tests_that_keep_failing_after_the_pass_limit_stop_for_the_operator(self):
+        pair = self.assign("pair_b", "low", False)
+        execute = self.set_writer()
+        failures = [0]
+        def run(c, h):
+            if c["operation"] == "test":
+                failures[0] += 1
+                return self.writer(c, status="failed", failures=[finding(f"regression{failures[0]}")])
+            return execute(c, h)
+        self.transport.handlers["repair_execute"] = run
+        self.transport.handlers["repair_self"] = lambda c, h: report(findings=[dict(finding(f"missed{len(self.transport.calls)}"), severity="low")])
+        def fix_all(c, h):
+            a = c["assignment"]
+            return report(assessments=[] if a.get("proposal_hash") else [decision(r, blocking=False) for r in a["registry"]],
+                          new_findings=[], consensus=a.get("proposal_hash"), impact="minor")
+        self.transport.handlers["repair_self_discuss"] = fix_all
+        self.transport.handlers["repair_astra_discuss"] = fix_all
+        self.transport.handlers["repair_opus_discuss"] = fix_all
+        with self.assertRaisesRegex(Blocked, "failed 3 times after its pass limit") as caught:
+            self.until(lambda: False, limit=200)
+        self.assertEqual(failures[0], 3)  # The first limited test run and two more fix rounds.
+        self.cycle.handle_block(caught.exception)
+        self.assertEqual((self.state["blocker"]["status"], self.state["blocker"]["escalation_reason"]), ("blocked", "repair-test-limit"))
 
     def test_significant_inner_finding_retains_outer_repeat_even_for_minor_original_batch(self):
         pair = self.assign("pair_b", "low", False)
@@ -162,6 +210,7 @@ class RepairTests(unittest.TestCase):
         self.assertEqual([r for r, c in self.transport.calls].count("pair_arbiter"), 2)
         self.assertIsNone(self.state.get("blocker"))
 
+    @patch('focus_pair_repair.REPAIR_REVIEW_LIMIT', 99)  # This test checks the clean streak, not the pass limit.
     def test_test_failure_promotes_to_pair_then_fixes_reviews_and_retests(self):
         pair = self.assign("pair_b", "low", False)
         execute = self.set_writer()
@@ -673,6 +722,7 @@ class RepairTests(unittest.TestCase):
             self.step()
         self.assertNotIn("repair_seal", pair)
 
+    @patch('focus_pair_repair.REPAIR_REVIEW_LIMIT', 99)  # This test checks the clean streak, not the pass limit.
     def test_risk_found_during_tests_promotes_self_to_pair_before_completion(self):
         pair = self.assign("pair_b", "low", False)
         execute = self.set_writer()

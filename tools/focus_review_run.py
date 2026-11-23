@@ -131,7 +131,7 @@ def activate(state, request):
                  task={"id": target["id"], "title": target["title"], "plan": (request.get("plan") or {}).get("path", ""),
                        "iteration": state["iteration"]},
                  sessions={}, pair_clean={"pair_a": 0, "pair_b": 0}, pair_completed={},
-                 pair_a_rounds=0, pair_a_handoff_rounds=None)  # Each target gets its own Pair A rounds.
+                 pair_a_rounds=0, pair_b_rounds=0, final_rounds=0, pair_a_handoff_rounds=None, stage_tail=None)  # Each target gets its own rounds.
 
 
 class ReviewMode:
@@ -169,8 +169,10 @@ class ReviewMode:
 
     def correct(self, message):
         state = self.state
+        # After the tail stop, a correction continues the work of the target instead of its publication.
+        tail_stop = state["phase"] == "publish" and (state.get("blocker") or {}).get("code") == "review-limit"
         if (state["status"] == "complete" or state.get("published") or state.get("publication_started")
-                or state["phase"] in ("ci", "publish")):
+                or state["phase"] == "ci" or state["phase"] == "publish" and not tail_stop):
             raise Blocked("correction-publication", "Complete publication and CI before changing the review scope.")
         if self.messages.unresolved(state["iteration"]):
             raise Blocked("correction-messages", "Resolve pending messages before correcting the review scope.")
@@ -238,7 +240,8 @@ class ReviewMode:
                   "handoff": list(self.state.get("pair_handoff", [])), "decisions": list(self.state.get("pair_decisions", [])),
                   "published": self.state["published"], "ci": self.state.get("display_ci"),
                   "corrections": self.state.get("corrections", []),
-                  "resolutions": list(self.state.get("publication_resolutions", [])), "at": time.time(), **self.target_brief()}
+                  "resolutions": list(self.state.get("publication_resolutions", [])), "tail": self.state.get("stage_tail"),
+                  "at": time.time(), **self.target_brief()}
         ref = artifact(self.store, f"targets/{self.state['iteration']:06d}/{uuid.uuid4().hex}.json", result)
         run["results"][str(run["current"])] = ref
         run["history"].append(ref)
@@ -333,7 +336,11 @@ class ReviewMode:
             self.store.artifact("result.json", encode({"review_id": run["id"], "targets": run["results"],
                 "history": run["history"], "snapshot": baseline, "completed": run["completed"]}))
             request = read_record(self.store, run["request"])
-            lines = ["# Review results", "", "Run: " + run["id"], "", "All selected targets completed the required review and CI gates.",
+            tailed = any(read_record(self.store, ref).get("tail") for ref in run["results"].values())  # Target records are required.
+            lines = ["# Review results", "", "Run: " + run["id"], "",
+                     ("All selected targets completed their review and CI gates. The review limits ended some targets "
+                      "with open rows. Their stage tails list these rows." if tailed else
+                      "All selected targets completed the required review and CI gates."),
                      "A finding status is the executor result (fixed, verified) or the last pair decision "
                      "(fix, verify, reject, duplicate, defer).", ""]
             deferred = []
@@ -342,6 +349,15 @@ class ReviewMode:
                 title = request["targets"][int(key)]["title"]
                 lines.extend(["## " + title, "", "Evidence: " + ref["path"], "",
                     "Publication: " + ("No changes. The reviewed revision was already published." if result["published"].get("unchanged") else "Reviewed corrections published."), ""])
+                if result.get("tail"):
+                    try:  # Damaged tail evidence must not stop the campaign from completing.
+                        rows = read_record(self.store, result["tail"])["rows"]
+                        tail_lines = [f"- {row['severity']}, {row['status']}: {row['title']} ({row['source_id']})" for row in rows]
+                        summary = f"The review limits ended this target with {len(rows)} open rows. "
+                    except Exception as error:
+                        tail_lines = [f"- The stage tail could not be read: {type(error).__name__}: {error}"]
+                        summary = "The review limits ended this target with open rows. "
+                    lines.extend([summary + "Stage tail: " + result["tail"]["path"], "", *tail_lines, ""])
                 resolved = [f"- {entry['member']}/{path}: {rule}, merge commit {entry['result'][:12]}"
                             for entry in result.get("resolutions", []) for path, rule in sorted(entry["paths"].items())]
                 if resolved:

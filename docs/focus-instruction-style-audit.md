@@ -1328,3 +1328,75 @@ The 7 unchecked rules count as failures.
 This is an internal assessment, not certification.
 
 The change keeps roles, models, efforts, review targets, and CI requirements.
+
+## Round limits addendum
+
+Assessment date: 2026-11-22.
+The scope covers `ROUND_LIMIT_CONTRACT` in `tools/cycle_prompts.py` and the changed `review_exit` text of the coordinator in `tools/cycle_workflow.py`.
+It also covers the new fix-step sentences in `tools/focus_pair_repair.py` and the new paragraphs in `docs/sequential-cycle.md` and `knowledge.md`.
+`ROUND_LIMIT_CONTRACT` replaces `PAIR_A_LIMIT_CONTRACT`. `tools/check_focus_instructions.py` reports 0 findings.
+
+A script count found at most 25 words in each new description and at most 20 words in each new instruction.
+Each new paragraph has at most six sentences. The new text has no semicolons and no contractions.
+
+| Rule | Result | Evidence or limitation |
+| --- | --- | --- |
+| 1.1 | Unchecked | A full dictionary check of every ordinary word remains incomplete. |
+| 1.2 | Unchecked | Every word occurrence has not been checked against its approved part of speech. |
+| 1.3 | Unchecked | Every occurrence has not been checked against its approved dictionary meaning. |
+| 1.4 | Unchecked | A complete check of approved inflections remains incomplete. |
+| 1.5 | Satisfied | Technical nouns name the pair, the round, the limit, the gate, the pass, and the stage tail. |
+| 1.6 | Unchecked | Nonapproved ordinary words have not all been separated from permitted technical nouns. |
+| 1.7 | Satisfied | Technical nouns keep noun use. Tool names, paths, and variables stay unchanged. |
+| 1.8 | Satisfied | Round, pass, limit, and stage tail keep one meaning in the contract, the coordinator text, and the documentation. |
+| 1.9 | Satisfied | Short terms name the concepts: round, pass, limit, open row, stage tail. |
+| 1.10 | Satisfied | The text has no regional variants, slang, or informal labels. |
+| 1.11 | Satisfied | A round is an outer pair round. A pass is a static pass of a repair gate. |
+| 1.12 | Satisfied | Pass, run, and seal describe software operations. |
+| 1.13 | Satisfied | Operation nouns keep established software meanings. |
+| 1.14 | Satisfied | The prose uses US forms. Exact names stay unchanged. |
+| 2.1 | Satisfied | Noun groups stay short. Code, paths, and tool names count as one unit. |
+| 2.2 | Satisfied | Longer concepts use prepositions, for example "the open rows of a pair". |
+| 3.1 | Unchecked | Every verb inflection has not been checked against the dictionary. |
+| 3.2 | Satisfied | Instructions use imperatives. Descriptions use the simple present. |
+| 3.3 | Not applicable | The new text has no participle that modifies a noun. |
+| 3.4 | Satisfied | The text has no complex chains of auxiliary verbs. |
+| 3.5 | Satisfied | The new prose has no -ing verb forms. |
+| 3.6 | Satisfied | The text names the actor, for example "a pair passes its open rows to the next pair". |
+| 3.7 | Satisfied | The text uses direct verbs such as pass, go, and return. |
+| 4.1 | Satisfied | Long rules become short sentences, and their conditions stay complete. |
+| 4.2 | Satisfied | The text keeps articles and necessary words. It has no contractions. |
+| 4.3 | Satisfied | The text adds the limits to the existing pair route. |
+| 4.4 | Satisfied | After and then connect the round limit with the next pair. |
+| 4.5 | Satisfied | Articles and demonstratives identify the pair, the round, and the rows. |
+| 5.1 | Satisfied | Each new instruction sentence has at most 20 words. |
+| 5.2 | Satisfied | Each instruction sentence gives one action, or one action and its target. |
+| 5.3 | Satisfied | The role contract uses direct commands. Descriptions stay separate from commands. |
+| 5.4 | Satisfied | Conditions come first, for example "After its last round". |
+| 5.5 | Satisfied | Facts about the limits are separate from the command to check the closure of carried rows. |
+| 6.1 | Satisfied | The documentation gives the reason for the limits, then their effect, then the operator action. |
+| 6.2 | Satisfied | Repeated terms connect the round, the open rows, and the stage tail. |
+| 6.3 | Satisfied | Each new description sentence has at most 25 words. |
+| 6.4 | Satisfied | Paragraphs group the outer limits, the operator action, and the gate limit. |
+| 6.5 | Satisfied | Each paragraph has one subject. |
+| 6.6 | Satisfied | Each new or changed paragraph has at most six sentences. |
+| 7.1 | Not applicable | The text has software workflow rules, with no physical hazard. |
+| 7.2 | Not applicable | The text has no safety warning. |
+| 7.3 | Not applicable | No physical hazard needs a consequence statement. |
+| 8.1 | Satisfied | The new text has no semicolons. |
+| 8.2 | Not applicable | The new text has no hyphenated words. |
+| 8.3 | Satisfied | Parentheses contain no hidden instructions. |
+| 8.4 | Satisfied | A colon introduces the heading "Round limits:". |
+| 8.5 | Satisfied | The counter treats code spans as units. |
+| 8.6 | Satisfied | Machine literals such as `PAIR_ROUND_LIMITS` and `REPAIR_REVIEW_LIMIT` stay exact. |
+| 8.7 | Not applicable | The new text has no hyphenated words. |
+| 9.1 | Satisfied | The change has its own semantic review and design review. |
+| 9.2 | Unchecked | A complete lexical and meaning audit remains incomplete. |
+| 9.3 | Satisfied | The text uses direct verbs, for example "pass" and "return", instead of phrasal verbs. |
+| 9.4 | Satisfied | The contract, the coordinator text, the documentation, and `knowledge.md` use the same terms for the round, the pass, and the stage tail. |
+
+The assessment of this scope is **40 satisfied rules / 47 applicable rules = 85 percent**.
+The 7 unchecked rules count as failures.
+This is an internal assessment, not certification.
+
+The change keeps roles, models, and efforts. It adds round limits for Pair B and the final pair and a pass limit for repair gates.

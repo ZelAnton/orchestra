@@ -14,6 +14,11 @@ PAIR_ROLES = (*PAIR_READONLY, *PAIR_WRITERS)
 # After this many Pair A rounds, Pair B takes the open rows instead of another Pair A round.
 # Normal stages need 3-5 rounds. Pair B checks the closure of the carried fixes and reviews on its own.
 PAIR_A_ROUND_LIMIT = 5
+# Outer rounds of each pair phase. A round past its limit stops before its discussion, and the next phase gets its rows.
+# After the final limit, the open rows go to the stage tail, and the runtime stops before publication.
+PAIR_ROUND_LIMITS = {"pair_a": PAIR_A_ROUND_LIMIT, "pair_b": 2, "final": 2}
+# Static passes of one B/final repair gate. After the last pass, the gate tests its candidate without more fixes.
+REPAIR_REVIEW_LIMIT = 3
 
 
 def significant(decision):

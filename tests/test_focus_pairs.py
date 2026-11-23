@@ -320,6 +320,49 @@ class PairTests(unittest.TestCase):
         self.assertEqual((self.state["phase"], self.state["pair_a_handoff_rounds"]), ("pair_b", 5))
         self.assertEqual([r["source_id"] for r in self.state["pair_carry"]], ["carried"])
 
+    def test_a_pair_b_round_past_its_limit_passes_the_rows_to_the_final_pair(self):
+        self.start("pair_b")
+        row = dict(finding(), source_id="carried", severity="high")
+        self.state.update(pair_b_rounds=2, pair_carry=[row], pair_review=None)
+        self.cycle.paired_review_step()
+        self.assertEqual(self.transport.calls, [])
+        self.assertEqual(self.state["phase"], "final")
+        self.assertEqual([r["source_id"] for r in self.state["pair_carry"]], ["carried"])
+        conclusion = read_record(self.store, self.state["pair_completed"]["pair_b"])
+        self.assertEqual((conclusion["round_limit"], conclusion["rounds"]), (2, 2))
+
+    def test_a_final_round_past_its_limit_stops_before_publication_with_the_tail(self):
+        self.start("final")
+        fixed = dict(finding(), source_id="fixed", severity="medium",
+                     resolution={"outcome": "fixed", "resolution": "Guarded the input."})
+        open_row = dict(finding("open"), source_id="open", severity="high")
+        self.state.update(final_rounds=2, pair_carry=[fixed, open_row], pair_review=None)
+        with self.assertRaisesRegex(Blocked, "review limits ended the stage with 2 open rows") as caught:
+            self.cycle.paired_review_step()
+        self.assertEqual(self.transport.calls, [])
+        self.assertEqual((self.state["phase"], self.state["reviewed"]), ("publish", self.repo.snapshot()))
+        tail = read_record(self.store, self.state["stage_tail"])
+        self.assertEqual([(r["source_id"], r["status"]) for r in tail["rows"]],
+                         [("fixed", "fixed, not reviewed again"), ("open", "open")])
+        text = (self.store.directory / "tail" / f"{self.state['iteration']}.md").read_text(encoding="utf-8")
+        self.assertIn("## [high] Empty input guard", text)
+        self.assertIn("No final full run ran.", text)
+        self.state["pair_full_runs"] = [{"phase": "final", "status": "failed"}]
+        self.assertIn("failed on an earlier candidate", self.cycle.final_run_text())
+        self.cycle.handle_block(caught.exception)
+        self.assertEqual((self.state["blocker"]["status"], self.state["blocker"]["escalation_reason"]), ("blocked", "review-limit"))
+        self.state["code_started"] = True
+        with patch.object(self.cycle, "record_correction") as record:
+            self.cycle.correct("Fix the open rows in this stage.")  # The operator continues the work instead.
+        record.assert_called_once()
+
+    def test_a_late_pair_from_before_the_count_is_its_first_round(self):
+        pair = self.assign("pair_b", "low", False)
+        self.state.pop("pair_b_rounds")
+        self.cycle.paired_review_step()
+        self.assertEqual(self.state["pair_b_rounds"], 1)
+        self.assertIs(self.state["pair_review"], pair)
+
     def test_operator_input_after_the_handoff_starts_pair_a_again(self):
         import focus_pairs
         with patch.object(focus_pairs, "PAIR_A_ROUND_LIMIT", 1):

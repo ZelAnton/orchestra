@@ -9,7 +9,7 @@ import uuid
 from cycle_state import Blocked, digest, encode
 from cycle_prompts import PAIR_CONTRACT, PROFILES
 from focus_pair_protocol import validate_decisions
-from focus_pair_profile import significant
+from focus_pair_profile import REPAIR_REVIEW_LIMIT, significant
 from focus_pair_view import artifact, materialize, read_record
 from focus_repair_evidence import RepairEvidence, deferred_checks, deferred_fixes, without_waiting_checks
 
@@ -170,7 +170,8 @@ class RepairReview(RepairEvidence):
                     'operator.') + '\n\n' + TEST_RISKS
             )
                              if testing else (
-                                 'Correct only the supplied assignments. Do NOT build or run tests in this invocation. '
+                                 'Correct only the supplied assignments. Return resolutions only for these assignments. '
+                                 'The prior resolutions are context. Do NOT build or run tests in this invocation. '
                                  'Return tests.status=deferred. Mark verify assignments deferred with the exact planned'
                                  ' check.\n\nReturn each fix assignment fixed or disputed. If a part of it waits for check '
                                  'results, return disputed and name that part. A part of the check field after the '
@@ -239,7 +240,8 @@ class RepairReview(RepairEvidence):
                 return
             self.repair_review_result(pair, reader)
         elif gate["step"] == "test":
-            if (gate["clean"] != 2 and not self.direct_gate(gate)) or not self.repair_clean_matches(gate, gate["snapshot"]):
+            if ((gate["clean"] != 2 and not self.direct_gate(gate) and "limited" not in gate)
+                    or not self.repair_clean_matches(gate, gate["snapshot"])):
                 raise Blocked("repair-test-gate", "Tests require two clean static passes on this exact repair candidate.")
             self.repair_execute(pair, testing=True)
         elif gate["step"] == "complete":
@@ -413,6 +415,14 @@ class RepairReview(RepairEvidence):
                     self.save()
                     raise Blocked("pair-no-progress", "Targeted tests repeated the same failure on an unchanged repair; recovery must inspect the retained evidence.")
                 gate.setdefault("failed_candidates", []).append(key)
+                if "limited" in gate:
+                    # Past the pass limit, each failure costs one fix, one pass and one test run. Bound these rounds too.
+                    gate["limited_failures"] = gate.get("limited_failures", 0) + 1
+                    if gate["limited_failures"] >= REPAIR_REVIEW_LIMIT:
+                        self.save()
+                        raise Blocked("repair-test-limit", f"The tests of this repair gate failed {gate['limited_failures']} times "
+                                      "after its pass limit. The gate rows name the failures. Inspect them. A retry runs one more "
+                                      "fix round. An operator correction with cc-focus correct changes the work instead.")
             elif tests["status"] == "infrastructure":
                 if before == after and self.retry_after_storage_repair(gate, invocation):
                     self.save()
@@ -472,6 +482,14 @@ class RepairReview(RepairEvidence):
              **self.earlier_views(reader)})
         gate["reviews"].append({"record": record, "mode": gate["mode"], "clean": not fixes,
                                 "candidate": digest(encode(reader["snapshot"]))})
+        candidate = digest(encode(reader["snapshot"]))
+        clean = gate["clean"] + 1 if gate["clean_candidate"] == candidate else 1
+        if self.repair_limit_reached(gate) and (fixes or clean < 2):
+            # The last allowed pass. Its fix rows get no fix in this gate. The tests check the reviewed candidate.
+            gate["test_view"] = reader["view"]
+            self.limit_repair_gate(gate, fixes, candidate)
+            self.save()
+            return
         if fixes:
             # Scan-local IDs change each pass; they must not defeat no-progress
             # detection for the same candidate and repeated substantive finding.
@@ -499,6 +517,24 @@ class RepairReview(RepairEvidence):
         self.save()
 
     @staticmethod
+    def repair_limit_reached(gate):
+        return len(gate["reviews"]) >= REPAIR_REVIEW_LIMIT
+
+    @staticmethod
+    def limit_repair_gate(gate, open_tasks, candidate):
+        """End the fixes of a gate after its last allowed static pass. Its tests then check the candidate.
+
+        The open fix rows leave the accepted rows, so the tests do not resolve them. The repeated outer round
+        gets them as open rows, and after the last round they go to the stage tail.
+        """
+        ids = {task["source_id"] for task in open_tasks}
+        gate["accepted"] = [row for row in gate["accepted"] if row["source_id"] not in ids]
+        gate["limited"] = [*gate.get("limited", []), *open_tasks]
+        gate.update(tasks=[], clean_candidate=candidate, reader=None, step="test")
+        if open_tasks:
+            gate["repeat_outer"] = True
+
+    @staticmethod
     def check_later_work_repeat(pair, gate):
         """Later work gets one outer round for each assignment. A second round of it needs the operator."""
         earlier = {row["source_id"]: (row.get("resolution") or {}).get("resolution") for row in pair.get("carry", [])}
@@ -515,11 +551,11 @@ class RepairReview(RepairEvidence):
         gate = pair["repair"]
         for approval in gate.get("evidence_changes", []):
             self.validate_evidence_bridge(approval)
-        direct = self.direct_gate(gate)
-        if (gate["clean"] != 2 and not direct) or not self.repair_clean_matches(gate, gate["snapshot"]):
+        direct, limited = self.direct_gate(gate), "limited" in gate
+        if (gate["clean"] != 2 and not direct and not limited) or not self.repair_clean_matches(gate, gate["snapshot"]):
             raise Blocked("repair-seal", "Repair validation is incomplete or belongs to another candidate.")
         recent = gate["reviews"][-2:]
-        if not direct and (len(recent) != 2 or any(not r["clean"] or r["candidate"] != gate["clean_candidate"] or r["mode"] != gate["mode"] for r in recent)):
+        if not direct and not limited and (len(recent) != 2 or any(not r["clean"] or r["candidate"] != gate["clean_candidate"] or r["mode"] != gate["mode"] for r in recent)):
             raise Blocked("repair-seal", "Both clean passes must cover the current candidate and review mode.")
         for review in gate["reviews"]:
             value = read_record(self.store, review["record"])
@@ -555,6 +591,8 @@ class RepairReview(RepairEvidence):
             # A reader decision about a disputed gate row has no final_gate key. The issue row keeps it.
             carry = [dict(by_id[t["source_id"]], previous_decision=t, resolution=gate["resolutions"][t["source_id"]])
                      for t in gate["accepted"] if not final_gate_row(by_id[t["source_id"]])]
+            # The open rows of a limited gate have no resolution. The outer round decides them again.
+            carry += [dict(by_id[t["source_id"]], previous_decision=t) for t in gate.get("limited", [])]
             if pair.get("final_gate"):
                 self.state.get("pair_completed", {}).pop("final", None)  # The new final pair must pass again.
             self.state.update(pair_carry=carry, pair_review=None, last_snapshot=gate["snapshot"])

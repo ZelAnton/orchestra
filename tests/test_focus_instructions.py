@@ -183,17 +183,19 @@ class InstructionTests(unittest.TestCase):
                          'If you are not sure that a scenario is realistic, report it and state the doubt.',
                          'Errors in documentation, contracts and required formats need no scenario.'):
             self.assertIn(sentence, REVIEW_REALISM_CONTRACT)
-        from cycle_prompts import PAIR_A_LIMIT_ROLES, PAIR_A_LIMIT_CONTRACT
+        from cycle_prompts import ROUND_LIMIT_ROLES, ROUND_LIMIT_CONTRACT
         from focus_pair_profile import PAIR_A_ROUND_LIMIT
         for role in PROFILES:
             with self.subTest(role=role):
-                self.assertEqual(PAIR_A_LIMIT_CONTRACT in role_contract(role), role in PAIR_A_LIMIT_ROLES)
-        # Only Pair B receives carried Pair A rows. The arbiter decides disputes of every pair.
-        self.assertEqual(set(PAIR_A_LIMIT_ROLES), {'pair_astra', 'pair_opus_max', 'pair_astra_discuss', 'pair_opus_max_discuss',
-                                                 'pair_arbiter'})
-        self.assertIn(f'Pair A has at most {PAIR_A_ROUND_LIMIT} rounds.', PAIR_A_LIMIT_CONTRACT)
-        self.assertIn('No pair has reviewed the last fixes of these rows. Check the closure of each such row.', PAIR_A_LIMIT_CONTRACT)
-        self.assertNotIn(PAIR_A_LIMIT_CONTRACT, PAIR_CONTRACT)  # Saved pair prompts keep their contract.
+                self.assertEqual(ROUND_LIMIT_CONTRACT in role_contract(role), role in ROUND_LIMIT_ROLES)
+        # Pair B and the final pair receive carried rows. The arbiter decides disputes of every pair.
+        self.assertEqual(set(ROUND_LIMIT_ROLES), {'pair_astra', 'pair_opus_max', 'pair_astra_discuss', 'pair_opus_max_discuss',
+                                                 'pair_final_opus', 'pair_final_fable', 'pair_final_opus_discuss',
+                                                 'pair_final_fable_discuss', 'pair_arbiter'})
+        self.assertIn(f'Pair A has at most {PAIR_A_ROUND_LIMIT} rounds.', ROUND_LIMIT_CONTRACT)
+        self.assertIn('After the last final round, the open rows go to the stage tail for the operator.', ROUND_LIMIT_CONTRACT)
+        self.assertIn('No pair has reviewed the last fixes of these rows. Check the closure of each such row.', ROUND_LIMIT_CONTRACT)
+        self.assertNotIn(ROUND_LIMIT_CONTRACT, PAIR_CONTRACT)  # Saved pair prompts keep their contract.
         self.assertIn('\n\nRealistic scenarios:\n', role_contract('pair_sol'))
 
     def test_known_revision_keeps_saved_job_bytes_and_context(self):

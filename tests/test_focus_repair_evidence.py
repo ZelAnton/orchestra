@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 import test_cycle as fixtures
 import test_focus_repair as repair_tests
@@ -418,6 +419,7 @@ class RepairEvidenceTests(unittest.TestCase):
             self.step()
         self.assertNotIn('repair_seal', pair)
 
+    @patch('focus_pair_repair.REPAIR_REVIEW_LIMIT', 99)  # This test checks the clean streak, not the pass limit.
     def test_audited_journal_then_escalation_requires_two_new_pair_passes(self):
         pair = self.prepare()
         execute = self.transport.handlers['repair_execute']

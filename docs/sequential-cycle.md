@@ -1429,6 +1429,27 @@ Such a state can be past the limit. Then its current or next Pair A round stops 
 Pair B takes the rows of the last finished round and the findings of each finished scan.
 The conclusion records `stopped_in_scans`. A round that a catch-up drops does not use up the limit.
 
+Pair B and the final pair have a limit of two rounds each (`PAIR_ROUND_LIMITS`). Without these limits, a stage can run forever.
+A reviewer at high effort can find new defects in each round of a large stage, and each fix can open the next case.
+
+A round past the limit stops before its discussion, as in Pair A. After Pair B, the final pair gets the rows with their resolutions.
+After the final pair, the rows go to the stage tail. The runtime then seals the candidate for publication and stops as `review-limit`.
+No recovery agent starts. The stage tail is in `.work/cycle/tail/ITERATION.md` and in a `tail.json` record of the pair.
+
+The operator reads the tail. A retry publishes the stage with the tail, and the operator adds the tail to the plan as a later stage.
+The tail says whether a final full run ran and its result, and CI checks the published commit. An operator correction with `cc-focus correct` continues the work of the stage instead.
+A Pair B or final pair from before the count is its first round. The final pair readers and their discussion roles also get the notice.
+
+Each B/final repair gate has a limit of three static passes (`REPAIR_REVIEW_LIMIT`). Two clean passes still end a gate earlier.
+If the third pass finds defects, the gate does not fix them. The tests check the reviewed candidate, and the outer round repeats.
+That round gets the open rows without a resolution, so its readers decide them again.
+
+A third pass without defects also ends the gate, after one clean pass. The seal of such a gate records `limited`.
+
+If the tests of a limited gate fail, the gate fixes the failures and runs one more pass and one more test run.
+After three such failures, the runtime stops as `repair-test-limit` without a recovery agent. A retry runs one more fix round.
+In a review campaign, the stage tail is in the `tail` folder of the run store.
+
 When only minor findings remain, Opus closes them and proceeds to the
 next pair, or publication from final, **without repeating the outer pair**. B/final
 still require the inner repair gate, including for minor repairs. If the repair

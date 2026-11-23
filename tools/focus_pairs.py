@@ -2,12 +2,13 @@
 
 import copy
 import json
+import time
 import uuid
 
-from cycle_state import Blocked, digest, encode
+from cycle_state import Blocked, atomic_write, digest, encode
 from cycle_prompts import BRIEF_CHANGE_CORRECTION, PAIR_CONTRACT, PARALLEL_REPOSITORIES_RULE, PROJECT_INSTRUCTIONS_RULE
 import focus_brief
-from focus_pair_profile import PAIR_A_ROUND_LIMIT, PAIRS, PAIR_WRITERS, significant
+from focus_pair_profile import PAIR_A_ROUND_LIMIT, PAIR_ROUND_LIMITS, PAIRS, PAIR_WRITERS, REPAIR_REVIEW_LIMIT, significant
 from focus_pair_protocol import (assignment_key, consensus_error, proposal_key, validate_complexity,
                                  validate_decisions)
 from focus_pair_view import artifact, materialize, read_record, view_instructions
@@ -49,7 +50,7 @@ class PairedReview(PairExecution, RepairReview):
         self.state.update(phase="pair_a", pair_review=None, pair_clean={"pair_a": 0, "pair_b": 0},
                           pair_return=None, pair_b_substantial=False, pair_return_changed=False,
                           pair_carry=carried, pair_completed={}, review_plan=[], reviewed=None,
-                          pair_a_rounds=0, pair_a_handoff_rounds=None)
+                          pair_a_rounds=0, pair_b_rounds=0, final_rounds=0, pair_a_handoff_rounds=None, stage_tail=None)
 
     def pair_prompt(self, pair, role, assignment):
         view = materialize(self, pair)
@@ -250,7 +251,7 @@ class PairedReview(PairExecution, RepairReview):
         self.state.update(pair_review=None, pair_carry=list(obligations.values()), pending=None, reviewed=None,
                           pair_clean={"pair_a": 0, "pair_b": 0}, phase="pair_a", coordinated=None,
                           pair_return=None, pair_b_substantial=False, pair_return_changed=False, pair_completed={},
-                          pair_a_rounds=0, pair_a_handoff_rounds=None)
+                          pair_a_rounds=0, pair_b_rounds=0, final_rounds=0, pair_a_handoff_rounds=None, stage_tail=None)
         self.state.pop("pair_input_pending", None)
         self.save()
 
@@ -265,8 +266,8 @@ class PairedReview(PairExecution, RepairReview):
             # Readers list the instruction files of their frozen view. Inner readers and the final gate copy the marker.
             # The pair keeps the parallel members of its stage, so a saved reader prompt does not change.
             pair.update(project_instructions_version=2, parallel_repositories=list(state.get("parallel", [])))
-        if pair["phase"] == "pair_a":
-            state["pair_a_rounds"] = self.pair_a_rounds() + 1  # Before pair_round moves, for a state without the count.
+        # Before pair_round moves, for a Pair A state without the count.
+        state[pair["phase"] + "_rounds"] = self.phase_rounds(pair["phase"]) + 1
         state.update(pair_review=pair, pair_round=pair["round"])
         # Each outer pair starts the Pair A executor sessions again, so a session does not grow over the whole stage.
         # The writer gets the earlier work of the stage as stage_handoff.
@@ -415,6 +416,8 @@ class PairedReview(PairExecution, RepairReview):
             return
         if pair["phase"] != state["phase"]:
             raise Blocked("pair-route", "Saved pair belongs to another phase.")
+        if pair["phase"] != "pair_a" and pair["phase"] + "_rounds" not in state:
+            state[pair["phase"] + "_rounds"] = 1  # A Pair B or final pair from before the count is its first round.
         if pair["step"] == "repair":
             self.repair_step(pair)
             return
@@ -424,6 +427,9 @@ class PairedReview(PairExecution, RepairReview):
             raise Blocked("pair-drift", "The frozen candidate changed; reconcile it before granting pair credit.")
         if pair["phase"] == "pair_a" and pair["step"] == "scan" and self.pair_a_rounds() > PAIR_A_ROUND_LIMIT:
             self.stop_round_past_limit(pair)
+            return
+        if pair["phase"] != "pair_a" and pair["step"] == "scan" and self.phase_rounds(pair["phase"]) > PAIR_ROUND_LIMITS[pair["phase"]]:
+            self.stop_late_round_past_limit(pair)
             return
         if pair["step"] in ("scan", "discuss", "arbitrate"):
             self.pair_inspection_step(pair)
@@ -494,6 +500,10 @@ class PairedReview(PairExecution, RepairReview):
         """The Pair A rounds since Pair A started. A state from before the count uses the outer pair round."""
         return self.state.get("pair_a_rounds", self.state.get("pair_round", 0))
 
+    def phase_rounds(self, phase):
+        """The outer rounds of a pair phase since that phase started."""
+        return self.pair_a_rounds() if phase == "pair_a" else self.state.get(phase + "_rounds", 0)
+
     def pair_a_limit_reached(self, pair):
         return pair["phase"] == "pair_a" and self.pair_a_rounds() >= PAIR_A_ROUND_LIMIT
 
@@ -503,12 +513,21 @@ class PairedReview(PairExecution, RepairReview):
         That round stops before its discussion. Pair B takes the rows of the last finished round and the findings
         of each scan that already finished, with the source IDs that pair_registry gives them.
         """
+        carry = self.limit_carry(pair)
+        if carry is not None:
+            self.pass_to_pair_b(pair, carry, pair["snapshot"], rounds=self.pair_a_rounds() - 1)
+
+    def limit_carry(self, pair):
+        """The rows of a round that stops past its limit: its carried rows and the findings of each finished scan.
+
+        Operator input for the round wins, as at the end of run_jobs. Then the result is None.
+        """
         state = self.state
         pending = state.get("pending") or {}
         if pending.get("role") == "pair_group" and pending.get("pair") == pair["id"]:
             if self.messages.unresolved(state["iteration"], pending["id"]):
-                self.accept_pair_input(pair, pending)  # Operator input wins, as at the end of run_jobs.
-                return
+                self.accept_pair_input(pair, pending)
+                return None
             state["pending"] = None  # The interrupted scans of this round do not run again.
         carry = list(pair["carry"])
         for key, job in sorted(pair["jobs"].items()):
@@ -516,7 +535,94 @@ class PairedReview(PairExecution, RepairReview):
                 role = key.split("/", 1)[1]
                 carry += [dict(finding, source_id=pair["id"] + "/" + role + "/" + finding["id"])
                           for finding in read_record(self.store, job["result"])["findings"]]
-        self.pass_to_pair_b(pair, carry, pair["snapshot"], rounds=self.pair_a_rounds() - 1)
+        return carry
+
+    def limit_conclusion(self, pair, carry, snapshot, rounds):
+        """The conclusion of a phase that its round limit ended."""
+        return artifact(self.store, f"pair-reviews/{self.state['iteration']}/{pair['id']}/conclusion.json",
+                        {"candidate": digest(encode(pair["snapshot"])), "decisions": pair.get("decisions", []),
+                         "candidate_after": digest(encode(snapshot)), "impact": pair.get("impact"),
+                         "cleanup_without_rereview": False, "resolutions": pair["resolutions"],
+                         "assessment": pair.get("assessment"), "repair_gate": pair.get("repair_seal"),
+                         "round_limit": PAIR_ROUND_LIMITS[pair["phase"]], "rounds": rounds,
+                         "stopped_in_scans": pair["step"] == "scan",
+                         "carried": [row["source_id"] for row in carry],
+                         "sources": [job["result"] for job in pair["jobs"].values() if job.get("result")],
+                         "phase": pair["phase"], "round": pair.get("round"), **self.pair_brief_record(pair)})
+
+    def stop_late_round_past_limit(self, pair):
+        """A Pair B or final round past its limit stops before its discussion, as a Pair A round does.
+
+        Pair B passes its rows to the final pair. After the final limit, the rows go to the stage tail.
+        The runtime then seals the candidate for publication and stops for the operator.
+        """
+        carry = self.limit_carry(pair)
+        if carry is None:
+            return
+        state, phase = self.state, pair["phase"]
+        rounds, snapshot = self.phase_rounds(phase) - 1, pair["snapshot"]
+        self.check_protected(snapshot)
+        record = self.limit_conclusion(pair, carry, snapshot, rounds)
+        state.setdefault("pair_handoff", []).append(record)
+        state.setdefault("pair_completed", {})[phase] = record
+        if phase == "pair_b":
+            state.setdefault("pair_clean", {"pair_a": 0, "pair_b": 0})["pair_b"] = 0
+            state.update(phase="final", coordinated=None, pair_review=None, pair_carry=carry, last_snapshot=snapshot)
+            self.save()
+            print(f"cc-focus: Pair B ran {rounds} rounds, and its limit is {PAIR_ROUND_LIMITS['pair_b']}. The final pair "
+                  "takes the open rows and checks the closure of their fixes.", flush=True)
+            return
+        tail = self.record_stage_tail(pair, carry, rounds)
+        artifact(self.store, f"pair-reviews/{state['iteration']}/{pair['id']}/seal.json",
+                 {"snapshot": snapshot, "limited": True, "tail": tail, "reviewed_candidate": digest(encode(pair["snapshot"])),
+                  "reports": [job["result"] for job in pair["jobs"].values() if job.get("result")],
+                  **self.pair_brief_record(pair)})
+        state.update(reviewed=snapshot, last_snapshot=snapshot, phase="publish", pending=None, coordinated=None,
+                     pair_review=None, pair_carry=[], recovery_unverified=False, stage_tail=tail)
+        self.save()
+        raise Blocked("review-limit", f"The final pair ran {rounds} rounds, and its limit is {PAIR_ROUND_LIMITS['final']}. "
+                      f"The review limits ended the stage with {len(carry)} open rows. The stage tail lists them: "
+                      f"{self.store.directory / 'tail' / (str(state['iteration']) + '.md')}. A retry publishes the stage "
+                      f"with this tail. {self.final_run_text()} Add the tail to the plan as a later stage. An operator "
+                      "correction with cc-focus correct continues the work of this stage instead.")
+
+    def final_run_text(self):
+        """What the stage tail says about the final full run."""
+        runs = [run for run in self.state.get("pair_full_runs", []) if run["phase"] == "final"]
+        if not runs:
+            return "No final full run ran. CI checks the published commit."
+        if runs[-1]["status"] == "failed":
+            return "The final full run failed on an earlier candidate. Targeted tests checked its fixes. CI checks the published commit."
+        return "A final full run passed on an earlier candidate. Targeted tests checked later fixes. CI checks the published commit."
+
+    def record_stage_tail(self, pair, carry, rounds):
+        """Save the open rows of a stage that its review limits ended, as a record and as text for the operator."""
+        state = self.state
+        rows = []
+        for row in carry:
+            resolution = row.get("resolution") or {}
+            fixed = resolution.get("outcome") in ("fixed", "verified")
+            rows.append({"source_id": row["source_id"], "title": row.get("title", ""), "severity": row.get("severity", ""),
+                         "body": row.get("body", ""), "locations": row.get("locations", []),
+                         "status": "fixed, not reviewed again" if fixed else "open",
+                         "resolution": resolution.get("resolution", "")})
+        value = {"task": state.get("task"), "iteration": state["iteration"], "candidate": digest(encode(pair["snapshot"])),
+                 "final_rounds": rounds, "limits": {**PAIR_ROUND_LIMITS, "repair_reviews": REPAIR_REVIEW_LIMIT},
+                 "rows": rows, "at": time.time()}
+        ref = artifact(self.store, f"pair-reviews/{state['iteration']}/{pair['id']}/tail.json", value)
+        task = state.get("task") or {}
+        lines = [f"# Stage tail: {task.get('id', '')} {task.get('title', '')}".rstrip(), "",
+                 f"The review limits ended this stage with {len(rows)} open rows. Add them to the plan as a later stage.",
+                 self.final_run_text(), ""]
+        for row in rows:
+            places = ", ".join(f"{place.get('path')}:{place.get('line')}" for place in row["locations"][:5])
+            lines += [f"## [{row['severity']}] {row['title']}", "", f"Status: {row['status']}.", "", row["body"], ""]
+            if places:
+                lines += [f"Locations: {places}", ""]
+            if row["resolution"]:
+                lines += [f"Last resolution: {row['resolution']}", ""]
+        atomic_write(self.store.directory / "tail" / f"{state['iteration']}.md", "\n".join(lines).encode("utf-8"))
+        return ref
 
     def pass_to_pair_b(self, pair, carry, snapshot, rounds=None):
         """After the last allowed Pair A round, Pair B takes its rows. They keep their resolutions as closure evidence.

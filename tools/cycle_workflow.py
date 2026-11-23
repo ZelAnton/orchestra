@@ -14,7 +14,7 @@ from cycle_prompts import (PROFILES, PROMPTS, REVIEW_PROFILE_VERSION, REVIEW_ROL
 import focus_brief
 from focus_review import FinalReview
 from focus_pairs import PairedReview
-from focus_pair_profile import PAIR_A_ROUND_LIMIT, PAIRS, PAIR_ROLES, PAIR_WRITERS
+from focus_pair_profile import PAIR_A_ROUND_LIMIT, PAIR_ROUND_LIMITS, PAIRS, PAIR_ROLES, PAIR_WRITERS, REPAIR_REVIEW_LIMIT
 from focus_pair_view import read_record, artifact
 from focus_snapshot_archive import compact_legacy_views
 from cycle_state import Blocked, ProviderQuota, ProviderTransient, transient_exhausted, changed, command, digest, encode
@@ -57,6 +57,10 @@ ESCALATION_REASONS = {
     "unsafe-provider": "A prior provider may still be active; recovery cannot safely start another agent.",
     "provider-unavailable": "The provider still has a server failure after the automatic retries. Recovery cannot retry a provider.",
     "stage-boundary": "The next stage needs operator action first. A recovery agent may not change main or its remote.",
+    "review-limit": ("The review limits ended the stage before publication. Read the stage tail. A retry publishes the "
+                     "stage with the tail. cc-focus correct continues the work instead."),
+    "repair-test-limit": ("The tests of a repair gate kept failing after its pass limit. Inspect the failures. A retry runs "
+                          "one more fix round. cc-focus correct changes the work instead."),
     "healer-failed": "Astra/xhigh attempted recovery and could not complete it.",
     "verification-failed": "Astra/xhigh reported a repair, but the next work step could not verify recovery.",
     "repeated-blocker": "This blocker already received an Astra/xhigh recovery attempt in the current iteration.",
@@ -372,11 +376,14 @@ class Cycle(PairedReview, FinalReview):
             context.update(review_route=list(PAIRS), review_targets={"pair_a": 1, "pair_b": 1, "final": 1},
                            pair_completed=state.get("pair_completed", {}),
                            review_exit=(
-                               f'Each pair repeats after significant findings, but Pair A has at most {PAIR_A_ROUND_LIMIT} '
-                               'rounds. Then Pair B takes its open rows. B/final repairs first require two clean'
-                               ' inner passes and targeted tests. Minor-only repairs advance after that gate. Do not '
-                               'return across pairs. If a final inspector requests a full run, the runtime can run '
-                               'one final gate after the pair passes.'
+                               f'Each pair repeats after significant findings. Pair A has at most {PAIR_A_ROUND_LIMIT} rounds, '
+                               f'Pair B at most {PAIR_ROUND_LIMITS["pair_b"]} and the final pair at most '
+                               f'{PAIR_ROUND_LIMITS["final"]}. After its last round, a pair passes its open rows to the next '
+                               'pair. After the final pair, they go to the stage tail, and the runtime stops before '
+                               'publication. B/final repairs first require two clean inner passes and targeted tests. '
+                               f'A repair gate has at most {REPAIR_REVIEW_LIMIT} inner passes. Then its tests run without '
+                               'more fixes. Minor-only repairs advance after that gate. Do not return across pairs. If a '
+                               'final inspector requests a full run, the runtime can run one final gate after the pair passes.'
                            ))
             context["verification"] = {
                 "full_run_allowed": False, "builds_tests_allowed": role in ("code", "heal"),
@@ -1147,9 +1154,10 @@ class Cycle(PairedReview, FinalReview):
             raise Blocked("correction-text", "Supply nonempty UTF-8 correction text without NUL, at most 64 KiB.")
         if not state.get("code_started") or state["status"] == "complete":
             raise Blocked("correction-stage", "No started stage is available to correct. Use a handoff for new work; a completed publication cannot be reopened here.")
-        pending = state.get("pending")
+        pending, blocker = state.get("pending"), state.get("blocker")
+        # After the tail stop, a correction continues the work of the stage instead of its publication.
         if (state["phase"] not in ("code", *REVIEW_ROLES, *PAIRS, "publish") or state.get("published") or state.get("publication_started")
-                or (state["phase"] == "publish" and (pending or state.get("blocker")))):
+                or (state["phase"] == "publish" and (pending or (blocker and blocker.get("code") != "review-limit")))):
             raise Blocked("correction-publication", "Publication may have started. Resume/reconcile commit, push and CI before new work; this command cannot rewind that window.")
         current = self.snapshot()
         if current["head"] != state["baseline"]["head"]:
@@ -1479,6 +1487,8 @@ class Cycle(PairedReview, FinalReview):
             state["blocker"] = {"code": error.code, "message": str(error), "signature": signature,
                                 "phase": state["phase"], "status": "healing", "at": time.time()}
             reason = ("provider-refusal" if error.code in ("claude-refusal", "codex-refusal") else
+                      "review-limit" if error.code == "review-limit" else
+                      "repair-test-limit" if error.code == "repair-test-limit" else
                       "brief-input" if error.code in BRIEF_BLOCKERS else
                       "runtime-version" if error.code in RUNTIME_VERSION_BLOCKERS else
                       "operator-context" if error.code in OPERATOR_CONTEXT_BLOCKERS else
@@ -1918,7 +1928,7 @@ class Cycle(PairedReview, FinalReview):
                           corrections=[], correction_revision=None, correction_pending=None, coordination=None,
                           publication_started=False)
         self.state.pop("stage_completed", None)
-        for key in ("pair_review", "pair_clean", "pair_completed", "pair_return", "pair_b_substantial", "pair_return_changed", "pair_carry", "pair_handoff", "pair_decisions", "pair_instructions", "pair_round", "pair_a_rounds", "pair_a_handoff_rounds", "pair_full_runs", "refused_sessions", "caught_up"):
+        for key in ("pair_review", "pair_clean", "pair_completed", "pair_return", "pair_b_substantial", "pair_return_changed", "pair_carry", "pair_handoff", "pair_decisions", "pair_instructions", "pair_round", "pair_a_rounds", "pair_b_rounds", "final_rounds", "pair_a_handoff_rounds", "pair_full_runs", "refused_sessions", "caught_up", "stage_tail"):
             self.state.pop(key, None)
         self.state.pop("publication_prepared", None)
         self.state.pop("publication_push_url", None)

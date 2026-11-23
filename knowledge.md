@@ -840,7 +840,20 @@ After the last round, `pass_to_pair_b` writes the Pair A conclusion with `round_
 Past the limit, `stop_round_past_limit` stops a Pair A round in its scans and also carries the findings of finished scan jobs.
 A Pair A round that `after_catch_up` drops gives its count back. `pair_a_handoff_rounds` keeps the real count for the panel.
 
-`PAIR_A_LIMIT_CONTRACT` tells `PAIR_A_LIMIT_ROLES` (Pair B and the arbiter) to check the closure of these rows.
+`focus_pair_profile.PAIR_ROUND_LIMITS` also limits Pair B and the final pair to two rounds. `new_pair` counts `pair_b_rounds` and `final_rounds`.
+The same resets set them to 0. `paired_review_step` counts a late pair from before the count as its first round.
+Past the limit, `stop_late_round_past_limit` uses `limit_carry` and `limit_conclusion`. Pair B passes the rows to the final pair.
+
+After the final limit, `record_stage_tail` writes `tail.json` and `.work/cycle/tail/ITERATION.md`. The runtime seals publication with `limited`.
+Then it raises `review-limit`, which `handle_block` stops without a healer. A retry publishes. A review target record keeps `tail`.
+After this stop, `Cycle.correct` and `ReviewMode.correct` accept a correction. `reset_pairs` and `accept_pair_input` clear `stage_tail`.
+
+`REPAIR_REVIEW_LIMIT` (3) ends the fixes of one repair gate. `limit_repair_gate` moves the open fix rows from `accepted` to `limited`.
+The gate then tests the candidate. `finish_repair` accepts a limited gate without two clean passes and carries its open rows without a resolution.
+Streak tests patch `focus_pair_repair.REPAIR_REVIEW_LIMIT` to a high value.
+`limited_failures` counts failed test runs of a limited gate. At `REPAIR_REVIEW_LIMIT`, the gate raises `repair-test-limit`, with no healer.
+
+`ROUND_LIMIT_CONTRACT` tells `ROUND_LIMIT_ROLES` (Pair B, the final pair and the arbiter) the limits and to check the closure of carried rows.
 
 `cycle_prompts.DISCUSSION_CONSENSUS_CONTRACT` gives discussion roles the exact `consensus` format.
 Both Claude and Codex discussion readers put prose around the hash. The old rule said "name the hash".

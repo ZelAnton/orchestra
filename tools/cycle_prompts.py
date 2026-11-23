@@ -409,7 +409,7 @@ REPORT_SCHEMA["required"].append("task")
 
 
 # Profile 8: legacy identities above remain readable for interrupted publication.
-from focus_pair_profile import PAIR_A_ROUND_LIMIT, PAIRS, PAIR_SCANNERS, PAIR_DISCUSSERS, PAIR_READONLY, PAIR_WRITERS, PAIR_ROLES
+from focus_pair_profile import PAIR_A_ROUND_LIMIT, PAIR_ROUND_LIMITS, PAIRS, PAIR_SCANNERS, PAIR_DISCUSSERS, PAIR_READONLY, PAIR_WRITERS, PAIR_ROLES
 PROFILES.update({
     "pair_opus": ("claude", "opus", "xhigh"),
     "pair_sol": ("codex", "gpt-6.2-sol", "xhigh"),
@@ -794,12 +794,17 @@ BRIEF_CHANGE_CORRECTION = (
 )
 
 
-# Pair B readers, their discussion roles and the arbiter learn the Pair A limit. Saved pair prompts embed PAIR_CONTRACT.
-PAIR_A_LIMIT_ROLES = (*PAIRS["pair_b"], *(role + "_discuss" for role in PAIRS["pair_b"]), "pair_arbiter")
-PAIR_A_LIMIT_CONTRACT = f"""Pair A round limit:
-Pair A has at most {PAIR_A_ROUND_LIMIT} rounds. This limit is an exception to the review by the same pair.
-After its last round, Pair B gets the open rows of Pair A. Fixed rows have their resolutions.
+# Pair B and final readers, their discussion roles and the arbiter learn the round limits.
+# Saved pair prompts embed PAIR_CONTRACT, so this text is outside it.
+ROUND_LIMIT_ROLES = (*PAIRS["pair_b"], *PAIRS["final"], *(role + "_discuss" for role in (*PAIRS["pair_b"], *PAIRS["final"])),
+                     "pair_arbiter")
+ROUND_LIMIT_CONTRACT = f"""Round limits:
+Pair A has at most {PAIR_A_ROUND_LIMIT} rounds. Pair B has at most {PAIR_ROUND_LIMITS["pair_b"]} rounds, and the final pair has at most {PAIR_ROUND_LIMITS["final"]}.
+These limits are an exception to the review by the same pair.
+
+After its last round, a pair passes its open rows to the next pair. Fixed rows have their resolutions.
 No pair has reviewed the last fixes of these rows. Check the closure of each such row.
+After the last final round, the open rows go to the stage tail for the operator.
 """
 
 # Roles that report or decide findings: review roles, pair and repair readers, discussion roles, the arbiter and final readers.
@@ -820,8 +825,8 @@ def role_contract(role):
         contract += REPAIR_ASSIGNMENT_CONTRACT
     if role in PAIR_READONLY:
         contract += READER_SEARCH_CONTRACT
-    if role in PAIR_A_LIMIT_ROLES:
-        contract = contract.rstrip("\n") + "\n\n" + PAIR_A_LIMIT_CONTRACT
+    if role in ROUND_LIMIT_ROLES:
+        contract = contract.rstrip("\n") + "\n\n" + ROUND_LIMIT_CONTRACT
     if role in REVIEW_REALISM_ROLES:
         contract = contract.rstrip("\n") + "\n\n" + REVIEW_REALISM_CONTRACT
     if role not in TEST_ECONOMY_EXEMPT:
