@@ -851,6 +851,43 @@ class DeferredFixTests(unittest.TestCase):
         self.assertEqual((gate['mode'], gate['step']), ('pair', 'review'))
         self.assertEqual(gate['resolutions']['assigned']['outcome'], 'disputed')
 
+    def notes_after_the_fence(self):
+        """The correction gives its report in a fence and adds notes after it, as a live executor did."""
+        corrected = self.transport.run
+        def run(role, prompt, pending, directory):
+            raw = corrected(role, prompt, pending, directory)
+            if pending.get('report_repair'):
+                return '```json\n' + json.dumps(json.loads(raw), indent=2) + '\n```\n\nThe `task` field now uses the schema object.'
+            return raw
+        self.transport.run = run
+
+    def test_a_correction_with_notes_after_its_fence_and_a_new_task_label_is_accepted(self):
+        gate = self.deferred_fix(lambda value: dict(self.outcome('disputed')(value),
+                                                    task={'id': 'S3-04b', 'title': 'Stage', 'plan': 'plan.md'}))
+        self.notes_after_the_fence()
+        self.step()
+        self.assertIsNone(self.state['blocker'])
+        self.assertEqual((gate['mode'], gate['step']), ('pair', 'review'))
+
+    def test_a_retry_adopts_a_deferred_fix_correction_that_an_older_runtime_refused(self):
+        import cycle_transport
+        gate = self.deferred_fix(self.outcome('disputed'))
+        self.notes_after_the_fence()
+        real = cycle_transport.report_object
+        def older(raw):  # The parser that refused notes after the fence.
+            if isinstance(raw, str) and raw.lstrip().startswith('```') and not raw.rstrip().endswith('```'):
+                raise ValueError('unclosed report fence')
+            return real(raw)
+        with patch('cycle_transport.report_object', older):
+            with self.assertRaisesRegex(Blocked, 'unclosed report fence') as caught:
+                self.step()
+        self.cycle.handle_block(caught.exception)
+        self.state.update(blocker=None, pending=None, status='ready')  # cc-focus --retry
+        self.assertEqual(fixtures.run_one_pass(self.cycle), 0)
+        self.assertEqual((self.state['phase'], gate['step']), ('pair_b', 'review'))
+        self.assertEqual(self.runs, ['fix'])
+        self.assertEqual(len(self.corrections), 1)  # The saved correction replays, and no second correction starts.
+
     def test_a_fix_that_was_complete_continues_as_fixed_with_independent_readers(self):
         gate = self.deferred_fix(self.outcome('fixed', 'Every part of the assignment is done.'))
         self.step()

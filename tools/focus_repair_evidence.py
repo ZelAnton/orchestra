@@ -137,8 +137,6 @@ class RepairEvidence:
                 unchanged = (digest(Path(repair["source"]).read_bytes()) == repair["sha256"]
                              and self.snapshot(repair["after"]) == self.snapshot() and self.snapshot(intent["before"]) == gate["snapshot"])
                 return intent if unchanged else None
-            if reason == "deferred-fix":
-                return None  # Each completed correction runs once.
             result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
             if self.snapshot(intent["before"]) != gate["snapshot"] or self.snapshot(result["after"]) != self.snapshot():
                 return None
@@ -153,6 +151,14 @@ class RepairEvidence:
                 # A correction that invoke() rejected does not replay, so its retry runs the executor again.
                 # A report whose only closure problem is rows of waiting checks also replays. The step ignores these rows.
                 filtered = without_waiting_checks(gate, report)
+                if reason == "deferred-fix":
+                    # A deferred-fix correction that an older runtime refused replays once this runtime accepts it.
+                    # An accepted correction moved the gate past this fix step, so it cannot replay again.
+                    try:
+                        self.validate_executor_correction(intent, report)
+                    except Blocked:
+                        return None
+                    return intent if fix_closure(gate["tasks"], filtered) else None
                 if not deferred_fixes(gate["tasks"], filtered) and not (waiting_checks(gate, report) and fix_closure(gate["tasks"], filtered)):
                     return None
                 if reason:

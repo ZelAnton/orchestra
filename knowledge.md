@@ -806,6 +806,8 @@ Before this rule, a retry after a rejected writer report reset the reviews befor
 
 `waiting_checks` names extra fix-report rows that defer an accepted verify row of the test step. `accept_repair_result` ignores them through `without_waiting_checks`.
 `saved_repair_fix` adopts a saved fix report whose only closure problem is such rows. The execution record keeps the original report.
+`saved_repair_fix` also adopts a completed deferred-fix correction when `validate_executor_correction` and `fix_closure` accept it.
+`validate_executor_correction` ignores the `task` label of a pair writer, because `accept_task` reads it only for coding and coordination.
 
 `deferred_checks` names the assignments that a passed test report left deferred. `carries_later_work` allows a `deferred-test` correction
 only when the outer pair repeats and no accepted row is a final-gate row. The correction closes them as verified.
@@ -1026,7 +1028,8 @@ are carried forward. A second invalid report or mutation uses ordinary recovery.
 Historical escalated reports are not silently accepted or rewritten.
 `report_object` unwraps one final JSON object after plain prose or a single Markdown
 fence; the raw artifact/handoff stays unchanged. It rejects multiple/nested objects,
-trailing commentary, duplicate keys and malformed JSON without guessing a repair.
+trailing commentary after an unfenced object, duplicate keys and malformed JSON without guessing a repair.
+In a fence, notes can follow the first closing fence line, but not another fence or a line that starts with `{`.
 Formatting-only wrappers no longer launch a healer. Recovery still requires the
 exact original checkout snapshot; later healer/other edits need a fresh coding report.
 An older summary-length blocker is retried with `--retry` after runtime sync;

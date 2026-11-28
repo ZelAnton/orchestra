@@ -339,10 +339,17 @@ def report_object(raw):
             raise ValueError("ambiguous report preamble")
         body = body[start:]
     if fenced:
-        lines = body.rsplit("\n", 1)
-        if len(lines) != 2 or lines[1].strip() != "```":
+        # The object ends at the first fence line, because a JSON string cannot hold a line break.
+        # Notes can follow the fence. They cannot open another fence or start an object on its own line,
+        # so a later report is never ignored.
+        lines = body.split("\n")
+        end = next((index for index, line in enumerate(lines) if line.strip() == "```"), None)
+        notes = lines[end + 1:] if end is not None else []
+        if end is None:
             raise ValueError("unclosed report fence")
-        body = lines[0]
+        if "```" in "\n".join(notes) or any(line.strip().startswith("{") for line in notes):
+            raise ValueError("report notes contain another fence or object")
+        body = "\n".join(lines[:end])
 
     def unique_fields(pairs):
         result = {}

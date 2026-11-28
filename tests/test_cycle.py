@@ -297,7 +297,8 @@ class CycleTests(unittest.TestCase):
         raw = json.dumps(value, ensure_ascii=False)
         for wrapped in (raw, "Report follows.\n\n" + raw,
                         "The cited range §§55–64 is correct. Everything is in place; final report follows.\n\n" + raw,
-                        "```json\n" + raw + "\n```", "Report follows.\r\n```\r\n" + raw + "\r\n```\r\n"):
+                        "```json\n" + raw + "\n```", "Report follows.\r\n```\r\n" + raw + "\r\n```\r\n",
+                        "```json\n" + raw + "\n```\n\nTwo notes: the `task` field {changed}."):  # Notes after the fence.
             with self.subTest(wrapped=wrapped[:40]):
                 self.assertEqual(parse_report(wrapped, "code"), value)
 
@@ -306,7 +307,8 @@ class CycleTests(unittest.TestCase):
         for wrapped in (raw + "\n" + raw, "{}\n" + raw, '{"broken":\n' + raw,
                         "[\n" + raw + "\n]", '{"nested":\n' + raw + "}",
                         "Report: " + raw, "Report:\n" + raw + "\nActually blocked.",
-                        "```json\n" + raw, "```python\n" + raw + "\n```",
+                        "```json\n" + raw, "```python\n" + raw + "\n```", "```json\n" + raw + "\n```\nNote\n```json\n" + raw + "\n```",
+                        "```json\n" + raw + "\n```\nCorrection, the final report is:\n" + raw,
                         'Report:\n{"status":"blocked",' + raw[1:],
                         '"Quoted report:\n' + raw + '"', "null", None):
             with self.subTest(wrapped=str(wrapped)[:50]), self.assertRaises(Blocked):

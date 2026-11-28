@@ -749,6 +749,10 @@ class Cycle(PairedReview, FinalReview):
         if repair["reason"] == "changed-file-accounting" and pending["role"] not in PAIR_WRITERS:
             return  # Review accounting keeps its existing validation in invoke().
         original = report_object(json.loads(Path(repair["source"]).read_text(encoding="utf-8"))["raw"])
+        if pending["role"] in PAIR_WRITERS:
+            # The task label of a pair writer is display data: accept_task reads it only for coding and coordination.
+            original.pop("task", None)
+            report = {key: value for key, value in report.items() if key != "task"}
         if repair["reason"] == "report-enum":
             found = enum_problems(json.loads(Path(repair["source"]).read_text(encoding="utf-8"))["raw"], pending["role"])
             fields = enum_fields(found[1]) if found else set()

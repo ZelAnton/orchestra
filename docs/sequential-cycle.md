@@ -1987,9 +1987,16 @@ The parser accepts one final JSON object on its own line after a prose preamble,
 optionally enclosed in a single plain or `json` Markdown fence. It preserves the
 original response in the artifact and coding handoff. It does not repair JSON or
 choose among multiple objects: earlier braces/brackets, nested reports, trailing
-commentary, duplicate fields and incomplete fences are rejected. Schema, role,
+commentary after an unfenced object, duplicate fields and incomplete fences are rejected. Schema, role,
 fix-count, evidence and checkout validation still apply. A harmless preamble does
 not start a healer or repeat completed implementation.
+
+A fenced report can have notes after its closing fence. The object ends at the first fence line,
+because a JSON string cannot hold a line break. The notes cannot open another fence or start an object on a line.
+An object without a fence still cannot have trailing commentary.
+
+A report-only correction of a pair writer can change its `task` label, because that label is display data for this role.
+A retry also adopts a completed deferred-fix correction that an older runtime refused, when this runtime accepts it.
 The 1200-character summary budget limits coordinator context and the printed
 result preview, not report validity. Longer summaries are marked and shortened in
 those projections only; the saved report retains the full summary, description,
